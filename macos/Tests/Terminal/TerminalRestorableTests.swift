@@ -37,6 +37,22 @@ struct TerminalRestorableTests {
         #expect(state.surfaceTree.contains(where: { $0.id.uuidString == "994C673F-B4C5-49EE-B044-65006652636D" }))
     }
 
+    @MainActor
+    @Test func localSelectionModeSurvivesArchive() throws {
+        let tree = try SplitTreeTests.makeHorizontalSplit()
+        let state = DummyTerminalRestorableState(.init(
+            focusedSurface: nil,
+            surfaceTree: tree.0,
+            effectiveFullscreenMode: nil,
+            tabColor: nil,
+            titleOverride: nil,
+            localSelectionMode: true
+        ))
+        let data = try archive(CodableBridge(state), className: "CodableBridge<Terminal>")
+        let restored: CodableBridge<DummyTerminalRestorableState> = try unarchive(data, className: "CodableBridge<Terminal>")
+        #expect(restored.value.internalState.localSelectionMode == true)
+    }
+
     // To generate old data: created a dummy class, archive, and copy the printed result
     @MainActor
     @Test func restoreTerminal57() throws {
@@ -81,6 +97,7 @@ struct TerminalRestorableTests {
         #expect(v7.effectiveFullscreenMode == .native)
         #expect(v7.tabColor == .green)
         #expect(v7.titleOverride == "1.3.0")
+        #expect(v7.localSelectionMode == nil)
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "5D580A7A-81EA-47C6-BB9A-AD4B1783E478" }))
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "96EA1189-7482-41BC-A6CD-26E5190E4BFA" }))
 
