@@ -240,6 +240,13 @@ const Mouse = struct {
     /// Gesture state for text selection.
     selection_gesture: terminal.SelectionGesture = .init,
 
+    /// UI-owned pointer override independent of terminal modes and config.
+    local_selection: bool = false,
+
+    /// Keep a left-button selection or application drag on the same side
+    /// of a mode toggle until the release.
+    drag_local_selection: ?bool = null,
+
     /// The last x/y sent for mouse reports.
     event_point: ?terminal.point.Coordinate = null,
 
@@ -261,11 +268,45 @@ const Mouse = struct {
     /// only process link hover events when the mouse actually moves cells.
     link_point: ?terminal.point.Coordinate = null,
 
+    fn pointerIsLocal(self: *const Mouse) bool {
+        return self.drag_local_selection orelse self.local_selection;
+    }
+
+    fn beginButtonEvent(self: *Mouse, button: input.MouseButton, action: input.MouseButtonState) void {
+        if (button == .left and action == .press) self.drag_local_selection = self.local_selection;
+        self.click_state[@intCast(@backingInt(button))] = action;
+    }
+
+    fn endButtonEvent(self: *Mouse, button: input.MouseButton, action: input.MouseButtonState) void {
+        if (button == .left and action == .release) self.drag_local_selection = null;
+    }
+
     /// Return the left-click pin only if it still belongs to the active screen.
     fn activeLeftClickPin(self: *const Mouse, screens: *const terminal.ScreenSet) ?*terminal.Pin {
         return self.selection_gesture.validatedLeftClickPin(screens);
     }
 };
+
+test "local selection mode takes effect on the next drag" {
+    var mouse: Mouse = .{};
+    try std.testing.expect(!mouse.pointerIsLocal());
+
+    mouse.beginButtonEvent(.left, .press);
+    mouse.local_selection = true;
+    try std.testing.expect(!mouse.pointerIsLocal());
+    mouse.beginButtonEvent(.left, .release);
+    try std.testing.expect(!mouse.pointerIsLocal());
+    mouse.endButtonEvent(.left, .release);
+    try std.testing.expect(mouse.pointerIsLocal());
+
+    mouse.beginButtonEvent(.left, .press);
+    mouse.local_selection = false;
+    try std.testing.expect(mouse.pointerIsLocal());
+    mouse.beginButtonEvent(.left, .release);
+    try std.testing.expect(mouse.pointerIsLocal());
+    mouse.endButtonEvent(.left, .release);
+    try std.testing.expect(!mouse.pointerIsLocal());
+}
 
 /// Keyboard state for the surface.
 pub const Keyboard = struct {
@@ -2905,7 +2946,7 @@ pub fn keyCallback(
         // 1. mouse reporting is off
         // OR
         // 2. mouse reporting is on and we are not reporting shift to the terminal
-        if (self.io.terminal.flags.mouse_event == .none or
+        if (self.mouse.pointerIsLocal() or self.io.terminal.flags.mouse_event == .none or
             (self.mouse.mods.shift and !self.mouseShiftCapture(false)))
         {
             // Refresh our link state
@@ -2940,7 +2981,7 @@ pub fn keyCallback(
     // needed, depending on the key state.
     if ((SurfaceMouse{
         .physical_key = event.key,
-        .mouse_event = self.io.terminal.flags.mouse_event,
+        .mouse_event = if (self.mouse.pointerIsLocal()) .none else self.io.terminal.flags.mouse_event,
         .mouse_shape = self.io.terminal.mouse_shape,
         .mods = self.mouse.mods,
         .over_link = self.mouse.over_link,
@@ -3742,10 +3783,9 @@ pub fn scrollCallback(
         self.renderer_state.mutex.lockUncancelable(global.io());
         defer self.renderer_state.mutex.unlock(global.io());
 
-        // If we have an active mouse reporting mode, clear the selection.
-        // The selection can occur if the user uses the shift mod key to
-        // override mouse grabbing from the window.
-        if (self.isMouseReporting()) {
+        // Keep the selection in Local Selection Mode, but still let the
+        // application scroll using wheel reports or alternate scroll below.
+        if (self.isMouseReporting() and !self.mouse.pointerIsLocal()) {
             try self.clearSelection();
         }
 
@@ -3758,9 +3798,8 @@ pub fn scrollCallback(
             self.io.terminal.modes.get(.mouse_alternate_scroll))
         {
             if (y.delta != 0) {
-                // When we send mouse events as cursor keys we always
-                // clear the selection.
-                try self.clearSelection();
+                // Keep local selections when forwarding wheel input.
+                if (!self.mouse.pointerIsLocal()) try self.clearSelection();
 
                 const seq = if (self.io.terminal.modes.get(.cursor_keys)) seq: {
                     // cursor key: application mode
@@ -3939,6 +3978,8 @@ fn mouseReport(
 /// events. It is up to the caller to still verify it is a situation in which
 /// shift capture makes sense (i.e. left button, mouse click, etc.)
 fn mouseShiftCapture(self: *const Surface, lock: bool) bool {
+    if (self.mouse.pointerIsLocal()) return false;
+
     // Handle our never/always case where we don't need a lock.
     switch (self.config.mouse_shift_capture) {
         .never => return false,
@@ -3970,7 +4011,14 @@ fn mouseShiftCapture(self: *const Surface, lock: bool) bool {
 pub fn mouseCaptured(self: *Surface) bool {
     self.renderer_state.mutex.lockUncancelable(global.io());
     defer self.renderer_state.mutex.unlock(global.io());
-    return self.io.terminal.flags.mouse_event != .none;
+    return !self.mouse.pointerIsLocal() and self.io.terminal.flags.mouse_event != .none;
+}
+
+pub fn setLocalSelectionMode(self: *Surface, enabled: bool) void {
+    if (self.mouse.local_selection == enabled) return;
+    self.mouse.local_selection = enabled;
+    self.mouse.event_point = null;
+    self.mouse.link_point = null;
 }
 
 /// Called for mouse button press/release events. This will return true
@@ -3993,8 +4041,8 @@ pub fn mouseButtonCallback(
         defer self.queueRender() catch {};
     }
 
-    // Always record our latest mouse state
-    self.mouse.click_state[@intCast(@backingInt(button))] = action;
+    self.mouse.beginButtonEvent(button, action);
+    defer self.mouse.endButtonEvent(button, action);
 
     // Always show the mouse again if it is hidden
     if (self.mouse.hidden) self.showMouse();
@@ -4108,10 +4156,12 @@ pub fn mouseButtonCallback(
         // Handle prompt clicking. If we released our mouse on a prompt
         // and we support some kind of click events, then we need to
         // move to it.
-        if (self.maybePromptClick()) |handled| {
-            if (handled) return true;
-        } else |err| {
-            log.warn("error processing prompt click err={}", .{err});
+        if (!self.mouse.pointerIsLocal()) {
+            if (self.maybePromptClick()) |handled| {
+                if (handled) return true;
+            } else |err| {
+                log.warn("error processing prompt click err={}", .{err});
+            }
         }
     }
 
@@ -4119,7 +4169,7 @@ pub fn mouseButtonCallback(
     {
         self.renderer_state.mutex.lockUncancelable(global.io());
         defer self.renderer_state.mutex.unlock(global.io());
-        if (self.isMouseReporting()) report: {
+        if (!self.mouse.pointerIsLocal() and self.isMouseReporting()) report: {
             // If we have shift-pressed and we aren't allowed to capture it,
             // then we do not do a mouse report.
             if (mods.shift and !shift_capture) break :report;
@@ -4596,7 +4646,7 @@ fn linkAtPin(
 fn mouseModsWithCapture(self: *Surface, mods: input.Mods) input.Mods {
     // In any of these scenarios, whatever mods are set (even shift)
     // are preserved.
-    if (self.io.terminal.flags.mouse_event == .none) return mods;
+    if (self.mouse.pointerIsLocal() or self.io.terminal.flags.mouse_event == .none) return mods;
     if (!mods.shift) return mods;
     if (self.mouseShiftCapture(false)) return mods;
 
@@ -4828,7 +4878,7 @@ pub fn cursorPosCallback(
     if ((over_link or
         self.mouse.link_point == null or
         (self.mouse.link_point != null and !self.mouse.link_point.?.eql(pos_vp))) and
-        (self.io.terminal.flags.mouse_event == .none or
+        (self.mouse.pointerIsLocal() or self.io.terminal.flags.mouse_event == .none or
             (self.mouse.mods.shift and !self.mouseShiftCapture(false))))
     {
         // If we were previously over a link, we always update. We do this so that if the text
@@ -4836,8 +4886,8 @@ pub fn cursorPosCallback(
         try self.mouseRefreshLinks(pos, pos_vp, over_link);
     }
 
-    // Do a mouse report
-    if (self.isMouseReporting()) report: {
+    // Do a mouse report unless pointer input is reserved for local selection.
+    if (!self.mouse.pointerIsLocal() and self.isMouseReporting()) report: {
         // Shift overrides mouse "grabbing" in the window, taken from Kitty.
         // This only applies if there is a mouse button pressed so that
         // movement reports are not affected.
@@ -5676,6 +5726,12 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
         .toggle_command_palette => return try self.rt_app.performAction(
             .{ .surface = self },
             .toggle_command_palette,
+            {},
+        ),
+
+        .toggle_local_selection_mode => return try self.rt_app.performAction(
+            .{ .surface = self },
+            .toggle_local_selection_mode,
             {},
         ),
 

@@ -696,6 +696,12 @@ fn actionCommands(action: Action.Key) []const Command {
             .description = i18n.N_("Toggle whether mouse events are reported to terminal applications."),
         }},
 
+        .toggle_local_selection_mode => if (@import("builtin").target.os.tag == .macos) comptime &.{.{
+            .action = .toggle_local_selection_mode,
+            .title = i18n.N_("Toggle Local Selection Mode"),
+            .description = i18n.N_("Select text locally without disabling application scrolling in this tab."),
+        }} else &.{},
+
         .toggle_background_opacity => comptime &.{.{
             .action = .toggle_background_opacity,
             .title = i18n.N_("Toggle Background Opacity"),

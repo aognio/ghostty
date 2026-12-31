@@ -1079,10 +1079,6 @@ pub const StreamHandler = struct {
     }
 
     fn clipboardContents(self: *StreamHandler, kind: u8, data: []const u8) !void {
-        // Note: we ignore the "kind" field and always use the standard clipboard.
-        // iTerm also appears to do this but other terminals seem to only allow
-        // certain. Let's investigate more.
-
         const clipboard_type: apprt.Clipboard = switch (kind) {
             'c' => .standard,
             's' => .selection,
@@ -1096,7 +1092,10 @@ pub const StreamHandler = struct {
             return;
         }
 
-        // Write clipboard contents
+        // Don't copy denied remote payloads into the surface mailbox. The
+        // surface also checks policy in case it changed after this message.
+        if (self.clipboard_write == .deny) return;
+
         self.surfaceMessageWriter(.{
             .clipboard_write = .{
                 .req = try apprt.surface.Message.WriteReq.init(

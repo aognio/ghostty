@@ -53,6 +53,22 @@ class BaseTerminalController: NSWindowController,
         }
     }
 
+    /// A native tab owns all its splits and their local selection policy.
+    var localSelectionMode = false {
+        didSet {
+            guard oldValue != localSelectionMode else { return }
+            syncLocalSelectionMode(in: surfaceTree)
+            window?.invalidateRestorableState()
+        }
+    }
+
+    private func syncLocalSelectionMode(in tree: SplitTree<Ghostty.SurfaceView>) {
+        for view in tree {
+            guard let surface = view.surface else { continue }
+            ghostty_surface_set_local_selection_mode(surface, localSelectionMode)
+        }
+    }
+
     /// This can be set to show/hide the command palette.
     @Published var commandPaletteIsShowing: Bool = false
 
@@ -337,6 +353,8 @@ class BaseTerminalController: NSWindowController,
         for surfaceView in from where !to.contains(surfaceView) {
             cancelPendingClipboardConfirmation(for: surfaceView)
         }
+
+        syncLocalSelectionMode(in: to)
 
         // If our surface tree becomes empty then we have no focused surface.
         if to.isEmpty {
@@ -1457,6 +1475,11 @@ class BaseTerminalController: NSWindowController,
         focusedSurface?.scrollToSelection(sender)
     }
 
+    @IBAction func toggleLocalSelectionMode(_ sender: Any?) {
+        guard !surfaceTree.isEmpty else { return }
+        localSelectionMode.toggle()
+    }
+
     @IBAction func findNext(_ sender: Any) {
         focusedSurface?.findNext(sender)
     }
@@ -1499,6 +1522,9 @@ class BaseTerminalController: NSWindowController,
 extension BaseTerminalController: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleLocalSelectionMode(_:)):
+            item.state = localSelectionMode ? .on : .off
+            return !surfaceTree.isEmpty
         case #selector(findHide):
             return focusedSurface?.searchState != nil
 

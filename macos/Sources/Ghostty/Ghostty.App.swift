@@ -497,10 +497,15 @@ extension Ghostty {
                 }
                 pasteboard.declareTypes(types, owner: nil)
 
-                // Set data for each type
+                // Publish OSC 52 text and local selections as native strings.
+                // Keep other MIME types (and non-UTF-8 bytes) on the data path.
                 for item in contentArray {
                     guard let type = NSPasteboard.PasteboardType(mimeType: item.mime) else { continue }
-                    pasteboard.setData(item.data, forType: type)
+                    if item.mime == "text/plain", let string = item.string {
+                        pasteboard.setString(string, forType: type)
+                    } else {
+                        pasteboard.setData(item.data, forType: type)
+                    }
                 }
                 return
             }
@@ -725,6 +730,13 @@ extension Ghostty {
 
             case GHOSTTY_ACTION_SELECTION_CHANGED:
                 selectionChanged(app, target: target)
+
+            case GHOSTTY_ACTION_TOGGLE_LOCAL_SELECTION_MODE:
+                guard target.tag == GHOSTTY_TARGET_SURFACE,
+                      let surface = target.target.surface,
+                      let view = self.surfaceView(from: surface),
+                      let controller = BaseTerminalController.controller(owning: view) else { return false }
+                controller.toggleLocalSelectionMode(nil)
 
             case GHOSTTY_ACTION_READONLY:
                 setReadonly(app, target: target, v: action.action.readonly)

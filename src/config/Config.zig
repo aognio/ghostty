@@ -6748,6 +6748,14 @@ pub const Keybinds = struct {
             .{ .open_config = .default },
         );
 
+        if (builtin.target.os.tag == .macos) {
+            try self.set.put(
+                alloc,
+                .{ .key = .{ .unicode = 'm' }, .mods = .{ .super = true, .shift = true } },
+                .toggle_local_selection_mode,
+            );
+        }
+
         {
             try self.set.put(
                 alloc,

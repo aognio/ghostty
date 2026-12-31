@@ -77,6 +77,10 @@ final class TerminalRestorableState: TerminalRestorable {
         internalState.titleOverride
     }
 
+    var localSelectionMode: Bool {
+        internalState.localSelectionMode ?? false
+    }
+
     /// Internal State we use to perform unit tests
     ///
     /// Since we can't really change the type of `TerminalRestorableState`
@@ -170,6 +174,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
 
         // Restore the tab title override
         c.titleOverride = state.titleOverride
+        c.localSelectionMode = state.localSelectionMode
 
         // Setup our restored state on the controller
         // Find the focused surface in surfaceTree

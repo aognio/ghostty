@@ -25,6 +25,7 @@
                 <outlet property="menuCloseWindow" destination="W5w-UZ-crk" id="6ff-BT-ENV"/>
                 <outlet property="menuCommandPalette" destination="et6-de-Mh7" id="53t-cu-dm5"/>
                 <outlet property="menuCopy" destination="Jqf-pv-Zcu" id="bKd-1C-oy9"/>
+                <outlet property="menuLocalSelectionMode" destination="LSM-00-001" id="LSM-00-002"/>
                 <outlet property="menuDecreaseFontSize" destination="kzb-SZ-dOA" id="Y1B-Vh-6Z2"/>
                 <outlet property="menuEqualizeSplits" destination="3gH-VD-vL9" id="SiZ-ce-FOF"/>
                 <outlet property="menuFind" destination="nwE-0w-30h" id="idg-Nc-apE"/>
@@ -253,6 +254,12 @@
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="pasteSelection:" target="-1" id="vo3-Rf-Udb"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Local Selection Mode" id="LSM-00-001">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleLocalSelectionMode:" target="-1" id="LSM-00-003"/>
                                 </connections>
                             </menuItem>
                             <menuItem title="Select All" id="q2h-lq-e4r">

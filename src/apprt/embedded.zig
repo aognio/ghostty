@@ -2176,6 +2176,10 @@ pub const CAPI = struct {
     }
 
     /// Update the focused state of a surface.
+    export fn ghostty_surface_set_local_selection_mode(surface: *Surface, enabled: bool) void {
+        surface.core_surface.setLocalSelectionMode(enabled);
+    }
+
     export fn ghostty_surface_set_focus(surface: *Surface, focused: bool) void {
         surface.focusCallback(focused);
     }
