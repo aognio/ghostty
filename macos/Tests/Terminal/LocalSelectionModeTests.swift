@@ -14,13 +14,15 @@ struct LocalSelectionModeTests {
             window-padding-y = 0
             keybind = super+shift+y=toggle_local_selection_mode
             copy-on-select = false
+            clipboard-write = deny
+            mouse-shift-capture = never
             """)
         let app = try #require((NSApp.delegate as? AppDelegate)?.ghostty)
         let mouseLog = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: mouseLog) }
         func reports() -> String { (try? String(contentsOf: mouseLog, encoding: .utf8)) ?? "" }
         let setup = """
-            stty raw -echo; printf "\\033[?1049h\\033[?1002h\\033[?1006h\\033[H%s\\r\\n%s" "\(url)" "\(code)"
+            stty raw -echo; printf "\\033[?1049h\\033[?1002h\\033[?1006h\\033[>1s\\033[H%s\\r\\n%s" "\(url)" "\(code)"
             """
         var base = Ghostty.SurfaceConfiguration()
         base.command = "/bin/sh -c '\(setup); exec /bin/cat > \"\(mouseLog.path)\"'"
@@ -42,15 +44,21 @@ struct LocalSelectionModeTests {
         let size = ghostty_surface_size(surface)
         let cellWidth = Double(size.cell_width_px)
         let cellHeight = Double(size.cell_height_px)
-        func drag() {
-            ghostty_surface_mouse_pos(surface, 0, cellHeight * 0.5, GHOSTTY_MODS_NONE)
-            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
-            ghostty_surface_mouse_pos(surface, cellWidth * (Double(code.count) + 1), cellHeight * 1.5, GHOSTTY_MODS_NONE)
-            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+        func drag(
+            mods: ghostty_input_mods_e = GHOSTTY_MODS_NONE,
+            fromRow: Double = 0.5,
+            toRow: Double = 1.5
+        ) {
+            ghostty_surface_mouse_pos(surface, 0, cellHeight * fromRow, mods)
+            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, mods)
+            ghostty_surface_mouse_pos(surface, cellWidth * (Double(code.count) + 1), cellHeight * toRow, mods)
+            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods)
         }
 
+        let copyItem = NSMenuItem(title: "Copy", action: #selector(Ghostty.SurfaceView.copy(_:)), keyEquivalent: "")
         drag()
         #expect(!ghostty_surface_has_selection(surface))
+        #expect(!view.validateMenuItem(copyItem))
         try await waitUntil { reports().contains("\u{001B}[<0;") && reports().hasSuffix("m") }
         let beforeLocalDrag = reports()
 
@@ -70,6 +78,11 @@ struct LocalSelectionModeTests {
         ghostty_surface_mouse_scroll(surface, 0, 1, 0)
         try await waitUntil { reports().contains("\u{001B}[<64;") }
         #expect(reports().hasPrefix(beforeLocalDrag + "\u{001B}[<64;"))
+        #expect(view.validateMenuItem(copyItem))
+        view.copy(copyItem)
+        #expect(board.string(forType: .string) == "\(url)\n\(code)")
+
+        board.clearContents()
         model.sendKeyEvent(.init(key: .c, mods: .super, unshiftedCodepoint: 99))
         #expect(board.string(forType: .string) == "\(url)\n\(code)")
 
@@ -77,6 +90,20 @@ struct LocalSelectionModeTests {
         #expect(model.mouseCaptured)
         drag()
         #expect(!ghostty_surface_has_selection(surface))
+
+        // Shift-drag still selects locally when the application requests Shift capture.
+        board.clearContents()
+        drag(mods: GHOSTTY_MODS_SHIFT)
+        #expect(view.validateMenuItem(copyItem))
+        view.copy(copyItem)
+        #expect(board.string(forType: .string) == "\(url)\n\(code)")
+
+        // A selection of unprinted cells still enables Copy without accessible text.
+        drag()
+        drag(mods: GHOSTTY_MODS_SHIFT, fromRow: 3.5, toRow: 3.5)
+        #expect(ghostty_surface_has_selection(surface))
+        #expect(view.accessibilitySelectedText() == nil)
+        #expect(view.validateMenuItem(copyItem))
     }
 
     @Test func osc52PublishesUTF8OnlyWhenPermitted() async throws {

@@ -1621,7 +1621,7 @@ extension Ghostty {
             var item: NSMenuItem
 
             // If we have a selection, add copy
-            if let text = self.accessibilitySelectedText(), text.count > 0 {
+            if hasTerminalSelection {
                 menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
             }
             menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
@@ -2276,6 +2276,11 @@ extension Ghostty.SurfaceView: NSServicesMenuRequestor {
 // MARK: NSMenuItemValidation
 
 extension Ghostty.SurfaceView: NSMenuItemValidation {
+    private var hasTerminalSelection: Bool {
+        guard let surface else { return false }
+        return ghostty_surface_has_selection(surface)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(pasteSelection):
@@ -2291,12 +2296,8 @@ extension Ghostty.SurfaceView: NSMenuItemValidation {
             return true
 
         case #selector(copy(_:)):
-            // We only enable copy menu item when there're actual selected text
-            if let text = self.accessibilitySelectedText(), text.count > 0 {
-                return true
-            } else {
-                return false
-            }
+            // Match the copy action: it needs a local selection, not a text readback.
+            return hasTerminalSelection
 
         default:
             return true
